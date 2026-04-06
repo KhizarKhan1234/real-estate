@@ -1,0 +1,249 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { useSocket } from '../../../context/SocketContext';
+import { useAllChats, useMessages } from '../../../hooks/useChats';
+import {
+    FaPaperPlane,
+    FaSearch,
+    FaEllipsisV,
+    FaCheckDouble,
+    FaComments,
+    FaArrowLeft,
+    FaUserShield
+} from 'react-icons/fa';
+import '../Seller/SellerChat.css'; // Reuse seller chat styles
+
+const AdminChat = () => {
+    const { user, socket } = useSocket();
+    const [selectedChatId, setSelectedChatId] = useState(null);
+    const { data: chats = [], refetch: refetchChats } = useAllChats();
+    const { data: messagesData = [] } = useMessages(selectedChatId);
+
+    const [messages, setMessages] = useState([]);
+    const [message, setMessage] = useState('');
+    const [searchTerm, setSearchTerm] = useState('');
+    const [activeTab, setActiveTab] = useState('support'); // Default to Direct Support
+    const messagesEndRef = useRef(null);
+
+    useEffect(() => {
+        if (messagesData) {
+            setMessages(messagesData);
+            scrollToBottom();
+        }
+    }, [messagesData]);
+
+    useEffect(() => {
+        if (socket && selectedChatId) {
+            socket.emit('join_chat', selectedChatId);
+        }
+    }, [socket, selectedChatId]);
+
+    useEffect(() => {
+        if (!socket) return;
+
+        const handleMsg = (msg) => {
+            if (selectedChatId && msg.chatId === selectedChatId) {
+                setMessages(prev => [...prev, msg]);
+                scrollToBottom();
+            }
+            refetchChats();
+        };
+
+        socket.on('receive_message', handleMsg);
+        return () => socket.off('receive_message', handleMsg);
+    }, [socket, selectedChatId]); // Removed refetchChats
+
+    const handleSend = () => {
+        if (!message.trim() || !selectedChatId) return;
+
+        const msgData = {
+            chatId: selectedChatId,
+            senderId: user._id || user.id,
+            text: message
+        };
+
+        socket.emit('send_message', msgData);
+        setMessages(prev => [...prev, { ...msgData, timestamp: new Date() }]);
+        setMessage('');
+        scrollToBottom();
+    };
+
+    const scrollToBottom = () => {
+        setTimeout(() => {
+            messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        }, 100);
+    };
+
+    const formatTime = (date) => {
+        if (!date) return '';
+        return new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    };
+
+    const getOtherParticipantName = (chat) => {
+        const currentId = String(user?._id || user?.id);
+        const other = chat.participants.find(p => {
+            const pId = (p && typeof p === 'object') ? (p._id || p.id) : p;
+            return String(pId) !== currentId;
+        });
+        return other?.name || "User";
+    };
+
+    const isAdminParticipant = (chat) => {
+        const currentId = String(user?._id || user?.id);
+        return chat.participants.some(p => {
+            const pId = (p && typeof p === 'object') ? (p._id || p.id) : p;
+            return String(pId) === currentId;
+        });
+    };
+
+    const filteredChats = chats.filter(chat => {
+        const otherName = getOtherParticipantName(chat);
+        const searchMatch = otherName.toLowerCase().includes(searchTerm.toLowerCase());
+
+        // Correcting inversion: 'support' = Admin is participant, 'general' = Admin is NOT
+        if (activeTab === 'support') {
+            return searchMatch && isAdminParticipant(chat);
+        } else {
+            return searchMatch && !isAdminParticipant(chat);
+        }
+    });
+
+    const activeChatData = chats.find(c => c._id === selectedChatId);
+
+    return (
+        <div className={`wa-container ${selectedChatId ? 'chat-active' : ''}`}>
+            {/* Sidebar List */}
+            <div className={`wa-side ${selectedChatId ? 'mobile-hide' : ''}`}>
+                <div className="wa-side-header">
+                    <div className="wa-avatar-main">
+                        <img src={`https://ui-avatars.com/api/?name=Admin&background=random`} alt="me" />
+                    </div>
+                    <div className="wa-side-actions">
+                        <FaEllipsisV />
+                    </div>
+                </div>
+
+                <div className="wa-admin-tabs">
+                    <button
+                        className={`wa-tab ${activeTab === 'general' ? 'active' : ''}`}
+                        onClick={() => { setActiveTab('general'); setSelectedChatId(null); }}
+                    >
+                        Seller-User
+                    </button>
+                    <button
+                        className={`wa-tab ${activeTab === 'support' ? 'active' : ''}`}
+                        onClick={() => { setActiveTab('support'); setSelectedChatId(null); }}
+                    >
+                        Seller-Admin
+                    </button>
+                </div>
+
+                <div className="wa-search-container">
+                    <div className="wa-search-bar">
+                        <FaSearch className="wa-search-icon" />
+                        <input
+                            type="text"
+                            placeholder="Search chats..."
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                        />
+                    </div>
+                </div>
+
+                <div className="wa-chat-list">
+                    {filteredChats.map(chat => {
+                        const isSelected = selectedChatId === chat._id;
+                        const otherName = getOtherParticipantName(chat);
+                        return (
+                            <div
+                                key={chat._id}
+                                className={`wa-chat-item ${isSelected ? 'active' : ''}`}
+                                onClick={() => setSelectedChatId(chat._id)}
+                            >
+                                <div className="wa-avatar">
+                                    <img src={`https://ui-avatars.com/api/?name=${otherName || 'C'}&background=random`} alt="avatar" />
+                                </div>
+                                <div className="wa-chat-info">
+                                    <div className="wa-chat-top">
+                                        <span className="wa-chat-name">{otherName || "Client"}</span>
+                                        <span className="wa-chat-time">{formatTime(chat.lastMessage?.timestamp)}</span>
+                                    </div>
+                                    <div className="wa-chat-bottom">
+                                        <p className="wa-chat-msg">{chat.lastMessage?.text || "No messages yet"}</p>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+
+            {/* Main Chat Area */}
+            <div className={`wa-main ${!selectedChatId ? 'mobile-hide' : ''}`}>
+                {selectedChatId ? (
+                    <>
+                        <div className="wa-main-header">
+                            <button className="wa-back-btn d-md-none" onClick={() => setSelectedChatId(null)}>
+                                <FaArrowLeft />
+                            </button>
+                            <div className="wa-avatar">
+                                <img src={`https://ui-avatars.com/api/?name=${getOtherParticipantName(activeChatData)}&background=random`} alt="avatar" />
+                            </div>
+                            <div className="wa-header-info">
+                                <span className="wa-header-name">{getOtherParticipantName(activeChatData)}</span>
+                                <span className="wa-header-status">online</span>
+                            </div>
+                        </div>
+
+                        <div className="wa-chat-area">
+                            <div className="wa-chat-background"></div>
+                            <div className="wa-messages">
+                                {messages.map((msg, idx) => {
+                                    const isMe = msg.senderId === (user._id || user.id);
+                                    return (
+                                        <div key={idx} className={`wa-msg-row ${isMe ? 'wa-me' : 'wa-them'}`}>
+                                            <div className="wa-msg-bubble">
+                                                <div className="wa-msg-text">{msg.text}</div>
+                                                <div className="wa-msg-footer">
+                                                    <span className="wa-msg-time">{formatTime(msg.timestamp)}</span>
+                                                    {isMe && <FaCheckDouble className="wa-status-icon" />}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )
+                                })}
+                                <div ref={messagesEndRef} />
+                            </div>
+                        </div>
+
+                        <div className="wa-input-container">
+                            <div className="wa-input-wrapper">
+                                <input
+                                    type="text"
+                                    placeholder="Type a message"
+                                    value={message}
+                                    onChange={(e) => setMessage(e.target.value)}
+                                    onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+                                />
+                                <button className="wa-send-btn" onClick={handleSend}>
+                                    <FaPaperPlane />
+                                </button>
+                            </div>
+                        </div>
+                    </>
+                ) : (
+                    <div className="wa-empty-state">
+                        <div className="wa-empty-content">
+                            <div className="wa-empty-icon">
+                                <FaComments size={80} />
+                            </div>
+                            <h2>Admin Support Terminal</h2>
+                            <p>Select a chat to monitor or participate in support.</p>
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default AdminChat;
